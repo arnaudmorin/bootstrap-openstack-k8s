@@ -163,3 +163,42 @@ function osconsole_search() {
     local url=$(openstack console url show --serial $1 -f json | jq -r ".url")
     osconsole $url
 }
+
+function create_network_provisioning(){(
+    set -xv
+    openstack network create \
+     --share \
+     --provider-physical-network flat \
+     --provider-network-type flat \
+     provisioning
+
+    openstack subnet create \
+     --network provisioning \
+     --subnet-range 172.24.0.0/16 \
+     --allocation-pool start=172.24.1.0,end=172.24.255.254 \
+     --gateway none \
+     provisioning
+)}
+
+function create_images_ipa(){(
+    set -xve
+    release=$(awk -F'"' '/^openstack_version:/ {print $2}' /root/bootstrap-openstack-k8s/config/config.yaml)
+    cd /root
+    for f in kernel initramfs; do
+        curl -fLO https://tarballs.opendev.org/openstack/ironic-python-agent/dib/files/ipa-debian-stable-$release.$f
+        curl -fLO https://tarballs.opendev.org/openstack/ironic-python-agent/dib/files/ipa-debian-stable-$release.$f.sha256
+        sha256sum -c ipa-debian-stable-$release.$f.sha256
+    done
+    openstack image create --file ipa-debian-stable-$release.kernel --container-format aki --disk-format aki --community ipa-kernel
+    openstack image create --file ipa-debian-stable-$release.initramfs --container-format ari --disk-format ari --community ipa-ramdisk
+)}
+
+function create_flavor_baremetal(){(
+    set -xv
+    openstack flavor create --vcpus 1 --ram 1024 --disk 10 \
+     --property resources:CUSTOM_BAREMETAL=1 \
+     --property resources:VCPU=0 \
+     --property resources:MEMORY_MB=0 \
+     --property resources:DISK_GB=0 \
+     baremetal
+)}
