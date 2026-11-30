@@ -64,7 +64,7 @@ ssh root@<ip>
 On a node (everything below runs **as root**, from `/root/bootstrap-openstack-k8s`):
 
 ```bash
-k get all                                  # alias: k=kubectl, l=stern, os=openstack
+k get all                                  # alias: k=kubectl, l=stern, o=os=openstacg
 ansible-playbook ansible/bootstrap-compute.yaml   # (re)configure a compute node
 ansible-playbook ansible/bootstrap-network.yaml   # (re)configure a network node
 source /root/helper                        # load create_flavors / create_network_public / ... functions

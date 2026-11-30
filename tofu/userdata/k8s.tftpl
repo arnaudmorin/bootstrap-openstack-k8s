@@ -56,7 +56,8 @@ sysctl -p /etc/sysctl.d/local.conf
 cat << 'EOF' > /etc/profile.d/aliases.sh
 alias k=kubectl
 alias l=stern
-alias os=openstack
+alias os=openstacg
+alias o=openstacg
 alias frep-rabbit='frep /root/bootstrap-openstack-k8s/k8s/rabbit.yaml.in:- --load /root/bootstrap-openstack-k8s/config/config.yaml | kubectl apply -f -'
 alias frep-blazingmq='frep /root/bootstrap-openstack-k8s/k8s/blazingmq.yaml.in:- --load /root/bootstrap-openstack-k8s/config/config.yaml | kubectl apply -f -'
 alias frep-keystone='frep /root/bootstrap-openstack-k8s/k8s/keystone.yaml.in:- --load /root/bootstrap-openstack-k8s/config/config.yaml | kubectl apply -f -'
@@ -160,6 +161,13 @@ chmod +x /usr/local/bin/frep
 apt-get install -y jq apache2-utils unzip
 curl -fSL https://github.com/arnaudmorin/osconsole/releases/download/0.0.4/osconsole -o /usr/local/bin/osconsole
 chmod +x /usr/local/bin/osconsole
+
+# Install openstacg (Go rewrite of the openstack client), aliased as o and os
+curl -fSL https://github.com/arnaudmorin/openstacg/releases/latest/download/openstacg -o /usr/local/bin/openstacg
+chmod +x /usr/local/bin/openstacg
+mkdir -p /etc/bash_completion.d/
+openstacg complete bash > /etc/bash_completion.d/openstacg
+echo 'complete -o default -F _openstacg o os' > /etc/profile.d/openstacg.sh
 
 # Install aws cli (v2) in /opt/aws with a symlink in /usr/local/bin (like openstack)
 curl -fSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
