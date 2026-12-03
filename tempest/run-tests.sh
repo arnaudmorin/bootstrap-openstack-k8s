@@ -51,7 +51,7 @@ if [ ! -x "$VENV/bin/tempest" ]; then
     title.print "Creating venv (${VENV})"
     python3 -m venv "$VENV"
     "$VENV/bin/pip" install --upgrade pip
-    "$VENV/bin/pip" install tempest os-testr python-tempestconf neutron-tempest-plugin mistral-tempest-tests
+    "$VENV/bin/pip" install tempest os-testr python-tempestconf neutron-tempest-plugin mistral-tempest-tests manila-tempest-plugin
     ln -sf "$VENV/bin/tempest" /usr/local/bin/tempest
 fi
 
@@ -65,6 +65,16 @@ if [ "$RECREATE" = "1" ] || [ ! -f "$WS/etc/tempest.conf" ]; then
     # generate tempest.conf by discovering the running cloud as admin.
     title.print "Generating tempest.conf"
     OVERRIDES=(volume.storage_protocol nfs)
+    # NOTE(arnaud) manila LVM driver: NFS only, no shrink
+    OVERRIDES+=(share.enable_protocols nfs
+                share.enable_ip_rules_for_protocols nfs
+                share.capability_storage_protocol NFS_CIFS
+                share.default_share_type_name default
+                share.run_shrink_tests false
+                share.run_revert_to_share_snapshot_tests true
+                share.capability_revert_to_snapshot_support true
+                share.run_mount_snapshot_tests true
+                share.capability_mount_snapshot_support true)
     if [ "$NO_EXTERNAL_NET" = "1" ]; then
         echo "No external network, disabling validation (no ssh into servers)"
         OVERRIDES+=(validation.run_validation false)

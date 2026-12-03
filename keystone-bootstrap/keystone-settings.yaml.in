@@ -31,6 +31,12 @@ endpoints:
       public: http://cinder.{{.domain}}/v3/%(project_id)s
       admin: http://cinder.{{.domain}}/v3/%(project_id)s
       internal: http://cinder.{{.domain}}/v3/%(project_id)s
+  manila:
+    service_type: shared-file-system
+    endpoints:
+      public: http://manila.{{.domain}}/v2
+      admin: http://manila.{{.domain}}/v2
+      internal: http://manila.{{.domain}}/v2
   mistral:
     service_type: workflowv2
     endpoints:
@@ -92,6 +98,11 @@ users_roles:
         - service
         password: {{.password}}
       cinder:
+        roles:
+        - admin
+        - service
+        password: {{.password}}
+      manila:
         roles:
         - admin
         - service

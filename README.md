@@ -27,6 +27,7 @@ Table of Contents
   * [Glance](#glance)
   * [Neutron](#neutron)
   * [Nova](#nova)
+  * [Manila](#manila)
   * [Skyline](#skyline)
   * [Garage (S3)](#garage-s3)
   * [Tempest](#tempest)
@@ -314,6 +315,7 @@ frep k8s/mysql.yaml.in:- --load config/config.yaml --env db_name=mistral | kubec
 frep k8s/mysql.yaml.in:- --load config/config.yaml --env db_name=octavia | kubectl apply -f -
 frep k8s/mysql.yaml.in:- --load config/config.yaml --env db_name=barbican | kubectl apply -f -
 frep k8s/mysql.yaml.in:- --load config/config.yaml --env db_name=designate | kubectl apply -f -
+frep k8s/mysql.yaml.in:- --load config/config.yaml --env db_name=manila | kubectl apply -f -
 # or k8s/blazingmq.yaml.in, if messaging is bmq
 frep k8s/rabbit.yaml.in:- --load config/config.yaml | kubectl apply -f -
 frep k8s/keystone.yaml.in:- --load config/config.yaml | kubectl apply -f -
@@ -323,6 +325,7 @@ frep k8s/neutron.yaml.in:- --load config/config.yaml | kubectl apply -f -
 frep k8s/nova.yaml.in:- --load config/config.yaml | kubectl apply -f -
 frep k8s/skyline.yaml.in:- --load config/config.yaml | kubectl apply -f -
 frep k8s/mistral.yaml.in:- --load config/config.yaml | kubectl apply -f -
+frep k8s/manila.yaml.in:- --load config/config.yaml | kubectl apply -f -
 ```
 
 # compute-x and network-x
@@ -419,6 +422,20 @@ openstack server list
 ```
 If this is answering an empty line, you're good! (you don't have any instance yet)
 
+## Manila
+
+Manila uses the LVM driver: shares are LVs of a sparse file on k8s-0, exported
+by its NFS server on the storage network (`172.22.0.5`), so they can be mounted
+from the computes, not from instances.
+
+```bash
+openstack share create NFS 1 --name share1
+openstack share access create share1 ip 172.22.0.0/16
+openstack share export location list share1
+# on a compute
+mount -t nfs 172.22.0.5:/var/lib/manila/mnt/share-xxx /mnt
+```
+
 ## Skyline
 
 Skyline is a web interface, so you should browse the page.
@@ -484,7 +501,7 @@ cd bootstrap-openstack-k8s
 bash tempest/run-tests.sh
 ```
 
-The first run installs a `tempest` + `python-tempestconf` + `neutron-tempest-plugin` + `mistral-tempest-plugin` venv in `/opt/tempest` (takes a few minutes), then:
+The first run installs a `tempest` + `python-tempestconf` + `neutron-tempest-plugin` + `mistral-tempest-plugin` + `manila-tempest-plugin` venv in `/opt/tempest` (takes a few minutes), then:
 
 * auto-generates `tempest.conf` by discovering the running cloud from `/root/openrc_admin`,
 * runs `tempest run --smoke`, a fast, core subset covering keystone / nova / neutron / glance.
