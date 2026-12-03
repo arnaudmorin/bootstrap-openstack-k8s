@@ -23,7 +23,23 @@ PermanentMACAddress=${mac_octavia}
 Name=octavia
 EOF
 
-wait_for_interfaces public octavia
+cat <<'EOF' >/etc/systemd/network/10-tunnel.link
+[Match]
+PermanentMACAddress=${mac_tunnel}
+[Link]
+Name=tunnel
+EOF
+
+cat <<'EOF' >/etc/systemd/network/10-tunnel.network
+[Match]
+PermanentMACAddress=${mac_tunnel}
+[Network]
+Address=${ip_tunnel}/16
+EOF
+
+wait_for_interfaces public octavia tunnel
+# NOTE(arnaud) reload, not restart: a restart drops DNS for a few seconds
+networkctl reload
 
 git clone https://github.com/arnaudmorin/bootstrap-openstack-k8s.git /root/bootstrap-openstack-k8s -b ${branch}
 
@@ -49,7 +65,7 @@ cat <<EOF >ansible/files/zob
 ${file("${path_module}/../ansible/files/zob")}
 EOF
 
-ansible-playbook ansible/bootstrap-network.yaml
+ansible-playbook ansible/bootstrap-network.yaml -e tunnel_ip=${ip_tunnel}
 
 echo "${k8s_ip} k8s" >> /etc/hosts
 

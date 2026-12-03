@@ -237,7 +237,7 @@
       - { section: "agent", option: "l2_population", value: "true" }
       - { section: "agent", option: "arp_responder", value: "true" }
       - { section: "agent", option: "enable_distributed_routing", value: "true" }
-      - { section: "ovs", option: "local_ip", value: "{{ansible_default_ipv4['address']}}" }
+      - { section: "ovs", option: "local_ip", value: "{{ tunnel_ip if tunnel_ip is defined else ansible_tunnel['ipv4']['address'] }}" }
       - { section: "ovs", option: "bridge_mappings", value: "provider:br-ex,flat:br-flat,provider-octavia:br-octavia" }
       - { section: "securitygroup", option: "enable_security_group", value: "true" }
       - { section: "securitygroup", option: "firewall_driver", value: "openvswitch" }
