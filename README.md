@@ -163,8 +163,12 @@ Open the tofu folder and apply the config
 ```bash
 cd tofu/
 tofu init
-tofu apply
+tofu apply -var 'admin_cidrs=["203.0.113.4/32"]'
 ```
+
+`admin_cidrs` is mandatory: only these CIDRs can reach the nodes with ssh and mosh.
+The nodes trust each other, and only the APIs (80/443) and consoles (6080/6082/6083) on k8s-0 are public
+(restrict them with `user_cidrs`).
 
 This will create 6 instances:
 
