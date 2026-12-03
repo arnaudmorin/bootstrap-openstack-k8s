@@ -28,6 +28,7 @@ Table of Contents
   * [Neutron](#neutron)
   * [Nova](#nova)
   * [Manila](#manila)
+  * [Designate](#designate)
   * [Skyline](#skyline)
   * [Garage (S3)](#garage-s3)
   * [Tempest](#tempest)
@@ -326,6 +327,7 @@ frep k8s/nova.yaml.in:- --load config/config.yaml | kubectl apply -f -
 frep k8s/skyline.yaml.in:- --load config/config.yaml | kubectl apply -f -
 frep k8s/mistral.yaml.in:- --load config/config.yaml | kubectl apply -f -
 frep k8s/manila.yaml.in:- --load config/config.yaml | kubectl apply -f -
+frep k8s/designate.yaml.in:- --load config/config.yaml | kubectl apply -f -
 ```
 
 # compute-x and network-x
@@ -436,6 +438,16 @@ openstack share export location list share1
 mount -t nfs 172.22.0.5:/var/lib/manila/mnt/share-xxx /mnt
 ```
 
+## Designate
+
+Designate uses a bind9 pod, reachable from k8s-0 only (`10.43.0.53`).
+
+```bash
+openstack zone create --email admin@example.com example.com.
+openstack recordset create --type A --record 192.0.2.10 example.com. www
+dig @10.43.0.53 www.example.com
+```
+
 ## Skyline
 
 Skyline is a web interface, so you should browse the page.
@@ -501,7 +513,7 @@ cd bootstrap-openstack-k8s
 bash tempest/run-tests.sh
 ```
 
-The first run installs a `tempest` + `python-tempestconf` + `neutron-tempest-plugin` + `mistral-tempest-plugin` + `manila-tempest-plugin` venv in `/opt/tempest` (takes a few minutes), then:
+The first run installs a `tempest` + `python-tempestconf` + `neutron-tempest-plugin` + `mistral-tempest-plugin` + `manila-tempest-plugin` + `designate-tempest-plugin` venv in `/opt/tempest` (takes a few minutes), then:
 
 * auto-generates `tempest.conf` by discovering the running cloud from `/root/openrc_admin`,
 * runs `tempest run --smoke`, a fast, core subset covering keystone / nova / neutron / glance.

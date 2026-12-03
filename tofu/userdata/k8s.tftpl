@@ -91,6 +91,7 @@ alias frep-octavia='frep /root/bootstrap-openstack-k8s/k8s/octavia.yaml.in:- --l
 alias frep-redis='frep /root/bootstrap-openstack-k8s/k8s/redis.yaml.in:- --load /root/bootstrap-openstack-k8s/config/config.yaml | kubectl apply -f -'
 alias frep-cinder='frep /root/bootstrap-openstack-k8s/k8s/cinder.yaml.in:- --load /root/bootstrap-openstack-k8s/config/config.yaml | kubectl apply -f -'
 alias frep-manila='frep /root/bootstrap-openstack-k8s/k8s/manila.yaml.in:- --load /root/bootstrap-openstack-k8s/config/config.yaml | kubectl apply -f -'
+alias frep-designate='frep /root/bootstrap-openstack-k8s/k8s/designate.yaml.in:- --load /root/bootstrap-openstack-k8s/config/config.yaml | kubectl apply -f -'
 alias frep-barbican='frep /root/bootstrap-openstack-k8s/k8s/barbican.yaml.in:- --load /root/bootstrap-openstack-k8s/config/config.yaml | kubectl apply -f -'
 alias frep-loki='frep /root/bootstrap-openstack-k8s/k8s/loki.yaml.in:- --load /root/bootstrap-openstack-k8s/config/config.yaml | kubectl apply -f -'
 alias frep-garage='frep /root/bootstrap-openstack-k8s/k8s/garage.yaml.in:- --load /root/bootstrap-openstack-k8s/config/config.yaml | kubectl apply -f -'
@@ -183,7 +184,7 @@ curl -fSL https://github.com/subchen/frep/releases/download/v1.3.12/frep-1.3.12-
 chmod +x /usr/local/bin/frep
 
 # Install osconsole (apache2-utils provides htpasswd for the garage-webui login)
-apt-get install -y jq apache2-utils unzip
+apt-get install -y jq apache2-utils unzip bind9-dnsutils
 curl -fSL https://github.com/arnaudmorin/osconsole/releases/download/0.0.4/osconsole -o /usr/local/bin/osconsole
 chmod +x /usr/local/bin/osconsole
 
@@ -227,6 +228,7 @@ webui_auth=$(htpasswd -nbBC 10 admin "${password}")
 sed -i "s|webui_auth_hash|$${webui_auth}|" config/config.yaml
 sed -i -r "s/^baremetal_prefix: .*/baremetal_prefix: ${baremetal_prefix}/" config/config.yaml
 sed -i -r "s/^baremetal_firmware: .*/baremetal_firmware: ${baremetal_firmware}/" config/config.yaml
+sed -i "s|designate_rndc_secret|$(head -c 32 /dev/urandom | base64)|" config/config.yaml
 
 # Stakater reloader
 # This is not mandatory, but useful to auto-restart deployments / statefulset when a configmap change
@@ -258,6 +260,7 @@ kubectl wait --for=condition=available --timeout=60s deployment/mysql-barbican
 kubectl wait --for=condition=available --timeout=60s deployment/mysql-cinder
 kubectl wait --for=condition=available --timeout=60s deployment/mysql-ironic
 kubectl wait --for=condition=available --timeout=60s deployment/mysql-manila
+kubectl wait --for=condition=available --timeout=60s deployment/mysql-designate
 
 # Redis (oslo.cache backend)
 frep k8s/redis.yaml.in:- --load config/config.yaml | kubectl apply -f -
@@ -292,7 +295,7 @@ kubectl wait --for=condition=available --timeout=60s deployment/keystone
 apt-get install -y python3-venv
 python3 -m venv /opt/oscli || echo "Venv creation failed"
 /opt/oscli/bin/pip install --upgrade pip
-/opt/oscli/bin/pip install python-openstackclient python-mistralclient python-octaviaclient python-manilaclient osc-placement osprofiler redis
+/opt/oscli/bin/pip install python-openstackclient python-mistralclient python-octaviaclient python-manilaclient python-designateclient osc-placement osprofiler redis
 /opt/oscli/bin/pip install git+https://github.com/arnaudmorin/neutron-wireguard-client
 /opt/oscli/bin/pip install python-ironicclient
 
@@ -384,12 +387,15 @@ frep k8s/cinder.yaml.in:- --load config/config.yaml | kubectl apply -f -
 
 # Manila
 frep k8s/manila.yaml.in:- --load config/config.yaml | kubectl apply -f -
+# Designate
+frep k8s/designate.yaml.in:- --load config/config.yaml | kubectl apply -f -
 
 kubectl wait --for=condition=available --timeout=60s deployment/nova-api
 kubectl wait --for=condition=available --timeout=60s deployment/glance
 kubectl wait --for=condition=available --timeout=60s deployment/neutron-api
 kubectl wait --for=condition=available --timeout=60s deployment/cinder
 kubectl wait --for=condition=available --timeout=60s deployment/manila
+kubectl wait --for=condition=available --timeout=60s deployment/designate
 
 # Pre-populate openstack
 source /root/openrc_admin
