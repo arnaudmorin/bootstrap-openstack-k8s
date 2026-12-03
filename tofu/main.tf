@@ -152,6 +152,21 @@ resource "openstack_networking_port_v2" "storage_port" {
   admin_state_up = "true"
 }
 
+# NOTE(arnaud) private network for the vxlan tunnels between computes and networks
+resource "openstack_networking_network_v2" "tunnel" {
+  name                  = "${terraform.workspace}-tunnel"
+  port_security_enabled = false
+  value_specs = {
+    "provider:network_type" = "vrack"
+  }
+}
+
+resource "openstack_networking_port_v2" "tunnel_port" {
+  count          = var.compute_count + var.network_count
+  name           = "${terraform.workspace}-tunnel-port-${count.index}"
+  network_id     = openstack_networking_network_v2.tunnel.id
+  admin_state_up = "true"
+}
 
 #
 # Security groups
@@ -299,6 +314,8 @@ resource "openstack_compute_instance_v2" "computes" {
       mac_octavia = openstack_networking_port_v2.octavia_port[count.index + 1].mac_address
       mac_storage = openstack_networking_port_v2.storage_port[count.index + 1].mac_address
       ip_storage  = "172.22.0.${count.index + 10}"
+      mac_tunnel  = openstack_networking_port_v2.tunnel_port[count.index].mac_address
+      ip_tunnel   = "172.23.0.${count.index + 10}"
     }
   )
   key_pair        = openstack_compute_keypair_v2.zob.name
@@ -329,6 +346,12 @@ resource "openstack_compute_interface_attach_v2" "attach_storage_computes" {
   port_id     = openstack_networking_port_v2.storage_port[count.index + 1].id
 }
 
+resource "openstack_compute_interface_attach_v2" "attach_tunnel_computes" {
+  count       = var.compute_count
+  instance_id = openstack_compute_instance_v2.computes[count.index].id
+  port_id     = openstack_networking_port_v2.tunnel_port[count.index].id
+}
+
 resource "openstack_compute_instance_v2" "networks" {
   count = var.network_count
 
@@ -347,6 +370,8 @@ resource "openstack_compute_instance_v2" "networks" {
       hostname    = "network-${count.index}"
       mac_public  = openstack_networking_port_v2.public_port[count.index + var.compute_count].mac_address
       mac_octavia = openstack_networking_port_v2.octavia_port[count.index + var.compute_count + 1].mac_address
+      mac_tunnel  = openstack_networking_port_v2.tunnel_port[count.index + var.compute_count].mac_address
+      ip_tunnel   = "172.23.1.${count.index + 10}"
     }
   )
   key_pair        = openstack_compute_keypair_v2.zob.name
@@ -366,6 +391,12 @@ resource "openstack_compute_interface_attach_v2" "attach_octavia_networks" {
   count       = var.network_count
   instance_id = openstack_compute_instance_v2.networks[count.index].id
   port_id     = openstack_networking_port_v2.octavia_port[count.index + 1 + var.compute_count].id
+}
+
+resource "openstack_compute_interface_attach_v2" "attach_tunnel_networks" {
+  count       = var.network_count
+  instance_id = openstack_compute_instance_v2.networks[count.index].id
+  port_id     = openstack_networking_port_v2.tunnel_port[count.index + var.compute_count].id
 }
 
 
