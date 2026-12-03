@@ -307,6 +307,7 @@
       - { section: "libvirt", option: "cpu_mode", value: "custom" }
       - { section: "libvirt", option: "cpu_models", value: "EPYC" }
       - { section: "libvirt", option: "live_migration_inbound_addr", value: "$my_ip" }    # NOTE by default it use hostname, painful to maintain /etc/hosts between computes
+      - { section: "libvirt", option: "live_migration_scheme", value: "ssh" }
       - { section: "service_user", option: "send_service_user_token", value: "true" }
       - { section: "service_user", option: "auth_url", value: "http://keystone.{{domain}}" }
       - { section: "service_user", option: "auth_type", value: "password" }
@@ -331,8 +332,7 @@
       value: "{{item.value}}"
     with_items:
       - { section: null, option: "listen_tls", value: "0" }
-      - { section: null, option: "listen_tcp", value: "1" }
-      - { section: null, option: "auth_tcp", value: "\"none\"" }
+      - { section: null, option: "listen_tcp", value: "0" }
     notify:
       - restart libvirt
       - restart nova
@@ -373,7 +373,7 @@
       option: "{{item.option}}"
       value: "{{item.value}}"
     with_items:
-      - { section: null, option: "LIBVIRTD_ARGS", value: "\"--listen\"" }
+      - { section: null, option: "LIBVIRTD_ARGS", value: "\"\"" }
     notify:
       - restart libvirt
       - restart nova
