@@ -66,6 +66,12 @@ resource "random_password" "password" {
   special = false
 }
 
+# NOTE(arnaud) keystone fernet keys are the urlsafe base64 of 32 random bytes
+resource "random_bytes" "fernet" {
+  count  = 2
+  length = 32
+}
+
 # BlazingMQ TLS: a certificate authority, and the broker certificate signed by it
 # NOTE(arnaud) the clients verify the broker certificate against the CA, not its name
 resource "tls_private_key" "bmq_ca" {
@@ -268,6 +274,7 @@ resource "openstack_compute_instance_v2" "k8s" {
       bmq_key     = tls_private_key.bmq.private_key_pem_pkcs8
       mac_octavia = openstack_networking_port_v2.octavia_port[count.index].mac_address
       mac_storage = openstack_networking_port_v2.storage_port[count.index].mac_address
+      fernet_keys = [for k in random_bytes.fernet : replace(replace(k.base64, "+", "-"), "/", "_")]
     }
   )
   key_pair = openstack_compute_keypair_v2.zob.name

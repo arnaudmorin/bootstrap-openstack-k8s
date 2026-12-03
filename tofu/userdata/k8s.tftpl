@@ -195,6 +195,8 @@ sed -i -r "s/somewhere.net/$${ip}.xip.opensteak.fr/" config/config.yaml
 sed -i -r "s/changeme/${password}/" config/config.yaml
 sed -i -r "s/os_version/${os_version}/" config/config.yaml
 sed -i -r "s/^messaging: .*/messaging: ${messaging}/" config/config.yaml
+sed -i "s|fernet_key_0|${fernet_keys[0]}|" config/config.yaml
+sed -i "s|fernet_key_1|${fernet_keys[1]}|" config/config.yaml
 # garage-webui login: bcrypt "admin:hash" (use | as sed delimiter, the hash contains /)
 webui_auth=$(htpasswd -nbBC 10 admin "${password}")
 sed -i "s|webui_auth_hash|$${webui_auth}|" config/config.yaml
