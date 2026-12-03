@@ -1,0 +1,291 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: manila-conf
+data:
+  uwsgi.ini: |
+    [uwsgi]
+    http-socket = 0.0.0.0:8786
+    stats = 0.0.0.0:9191
+    virtualenv = /opt/openstack/manila/
+    module = manila.wsgi.api
+    buffer-size = 65535
+    lazy-apps = true
+    processes = 4
+    harakiri = 300
+    harakiri-verbose = true
+    enable-threads = true
+    master = true
+    thunder-lock = true
+    # NOTE(arnaud) see cinder.yaml.in
+    add-header = Connection: close
+    # NOTE(arnaud) do not log the kubelet readiness probe requests
+    route-user-agent = ^kube-probe/ donotlog:
+  manila.conf: |
+    [DEFAULT]
+    # debug = True
+    auth_strategy = keystone
+    transport_url = {{ index .transport_url .messaging }}
+    state_path = /var/lib/manila
+    api_paste_config = /etc/manila/api-paste.ini
+    rootwrap_config = /etc/manila/rootwrap.conf
+    default_share_type = default
+    enabled_share_backends = lvm
+    enabled_share_protocols = NFS
+    [database]
+    connection = mysql+pymysql://root:{{.password}}@mysql-manila/manila
+    [keystone_authtoken]
+    auth_url = http://keystone.{{.domain}}/v3
+    project_name = service
+    project_domain_name = Default
+    username = manila
+    user_domain_name = Default
+    password = {{.password}}
+    www_authenticate_uri = http://keystone.{{.domain}}
+    region_name = RegionOne
+    auth_type = password
+    [oslo_concurrency]
+    lock_path = /var/lock/manila
+    [lvm]
+    share_backend_name = lvm
+    share_driver = manila.share.drivers.lvm.LVMShareDriver
+    driver_handles_share_servers = False
+    lvm_share_volume_group = lvm-shares
+    # NOTE(arnaud) NFS server on k8s-0 (storage network), see k8s.tftpl
+    lvm_share_export_ips = 172.22.0.5
+    [oslo_messaging_rabbit]
+    rabbit_quorum_queue = True
+    rabbit_transient_quorum_queue = True
+    rabbit_qos_prefetch_count = 1
+    use_queue_manager = True
+    rabbit_stream_fanout = True
+  share-init.sh: |
+    #!/bin/bash
+    # NOTE(arnaud) after a reboot of k8s-0, the loop device, the share mounts
+    # and the exports are gone, and manila does not restore them
+    set -ex
+    img=/var/lib/manila/lvm-shares.img
+    [ -f $img ] || truncate -s 50G $img
+    dev=$(losetup -j $img | cut -d: -f1)
+    [ -n "$dev" ] || dev=$(losetup -f --show $img)
+    vgs lvm-shares || vgcreate lvm-shares $dev
+    vgchange -ay lvm-shares
+    for lv in $(lvs --noheadings -o lv_name lvm-shares | grep -v share-snapshot-); do
+        mkdir -p /var/lib/manila/mnt/$lv
+        mountpoint -q /var/lib/manila/mnt/$lv || mount /dev/lvm-shares/$lv /var/lib/manila/mnt/$lv
+    done
+    exportfs -a
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: manila
+spec:
+  selector:
+    app: manila
+  ports:
+  - port: 8786
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: manila
+  annotations:
+    kubernetes.io/ingress.class: traefik
+spec:
+  rules:
+  - host: manila.{{.domain}}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: manila
+            port:
+              number: 8786
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: manila
+  labels:
+    app: manila
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: manila
+  template:
+    metadata:
+      labels:
+        app: manila
+    spec:
+      initContainers:
+      - name: manila-db-sync
+        image: ghcr.io/arnaudmorin/openstack-manila:{{.openstack_version}}
+        command: ["/opt/openstack/manila/bin/manila-manage", "db", "sync"]
+        volumeMounts:
+        - name: manila-conf
+          mountPath: /etc/manila/manila.conf
+          subPath: manila.conf
+      containers:
+      - name: manila
+        image: ghcr.io/arnaudmorin/openstack-manila:{{.openstack_version}}
+        command: [ "/opt/openstack/manila/bin/uwsgi", "--ini", "/etc/uwsgi/manila.ini" ]
+        ports:
+        - containerPort: 8786
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 8786
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        volumeMounts:
+        - name: manila-conf
+          mountPath: /etc/manila/manila.conf
+          subPath: manila.conf
+        - name: manila-conf
+          mountPath: /etc/uwsgi/manila.ini
+          subPath: uwsgi.ini
+      volumes:
+      - name: manila-conf
+        configMap:
+          name: manila-conf
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: manila-scheduler
+  labels:
+    app: manila-scheduler
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: manila-scheduler
+  template:
+    metadata:
+      labels:
+        app: manila-scheduler
+    spec:
+      containers:
+      - name: manila-scheduler
+        image: ghcr.io/arnaudmorin/openstack-manila:{{.openstack_version}}
+        command: [ "dumb-init", "--single-child", "--" ]
+        args: [ "/opt/openstack/manila/bin/manila-scheduler" ]
+        volumeMounts:
+        - name: manila-conf
+          mountPath: /etc/manila/manila.conf
+          subPath: manila.conf
+      volumes:
+      - name: manila-conf
+        configMap:
+          name: manila-conf
+
+---
+# NOTE(arnaud) manila-share drives the NFS server and LVM of the host (k8s-0):
+# - hostNetwork so exportfs flushes the nfsd caches of the host net namespace
+# - /var/lib/nfs (etab) is the one read by the host rpc.mountd
+# - /etc/exports is manila's own copy of the etab, kept to restore the exports
+# - exportfs -a re-reads the etab, so it must be able to stat the cinder share
+# - Bidirectional /var/lib/manila so the shares it mounts are seen by the host nfsd
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: manila-share
+  labels:
+    app: manila-share
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: manila-share
+  template:
+    metadata:
+      labels:
+        app: manila-share
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      initContainers:
+      - name: manila-share-init
+        image: ghcr.io/arnaudmorin/openstack-manila:{{.openstack_version}}
+        command: [ "/bin/bash", "/etc/manila/share-init.sh" ]
+        securityContext:
+          privileged: true
+          runAsUser: 0
+        volumeMounts:
+        - name: manila-conf
+          mountPath: /etc/manila/share-init.sh
+          subPath: share-init.sh
+        - name: dev
+          mountPath: /dev
+        - name: state
+          mountPath: /var/lib/manila
+          mountPropagation: Bidirectional
+        - name: nfs-state
+          mountPath: /var/lib/nfs
+        - name: exports
+          mountPath: /etc/exports
+        - name: cinder-share
+          mountPath: /srv/cinder
+          readOnly: true
+      containers:
+      - name: manila-share
+        image: ghcr.io/arnaudmorin/openstack-manila:{{.openstack_version}}
+        command: [ "dumb-init", "--single-child", "--" ]
+        args: [ "/opt/openstack/manila/bin/manila-share" ]
+        securityContext:
+          privileged: true
+          runAsUser: 0
+        volumeMounts:
+        - name: manila-conf
+          mountPath: /etc/manila/manila.conf
+          subPath: manila.conf
+        - name: dev
+          mountPath: /dev
+        - name: state
+          mountPath: /var/lib/manila
+          mountPropagation: Bidirectional
+        - name: nfs-state
+          mountPath: /var/lib/nfs
+        - name: exports
+          mountPath: /etc/exports
+        - name: cinder-share
+          mountPath: /srv/cinder
+          readOnly: true
+      volumes:
+      - name: manila-conf
+        configMap:
+          name: manila-conf
+      - name: dev
+        hostPath:
+          path: /dev
+      - name: state
+        hostPath:
+          path: /var/lib/manila
+          type: DirectoryOrCreate
+      - name: nfs-state
+        hostPath:
+          path: /var/lib/nfs
+      - name: exports
+        hostPath:
+          path: /var/lib/manila-exports
+          type: FileOrCreate
+      - name: cinder-share
+        hostPath:
+          path: /srv/cinder

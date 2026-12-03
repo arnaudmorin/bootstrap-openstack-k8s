@@ -42,6 +42,14 @@ function create_image_debian(){(
      "Debian 13"
 )}
 
+function create_share_type(){(
+    set -xv
+    openstack share type create default false \
+     --snapshot-support true \
+     --create-share-from-snapshot-support true \
+     --revert-to-snapshot-support true
+)}
+
 function create_key(){(
     set -xv
     openstack keypair create --public-key ~/.ssh/authorized_keys zob
