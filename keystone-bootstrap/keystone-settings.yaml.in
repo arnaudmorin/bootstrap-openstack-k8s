@@ -49,14 +49,12 @@ endpoints:
       public: http://octavia.{{.domain}}
       admin: http://octavia.{{.domain}}
       internal: http://octavia.{{.domain}}
-  # NOTE(arnaud): designate is not deployed for now, so we do not register its
-  # service/endpoints. Uncomment when designate is deployed.
-  # designate:
-  #   service_type: dns
-  #   endpoints:
-  #     public: http://designate.{{.domain}}
-  #     admin: http://designate.{{.domain}}
-  #     internal: http://designate.{{.domain}}
+  designate:
+    service_type: dns
+    endpoints:
+      public: http://designate.{{.domain}}
+      admin: http://designate.{{.domain}}
+      internal: http://designate.{{.domain}}
   barbican:
     service_type: key-manager
     endpoints:

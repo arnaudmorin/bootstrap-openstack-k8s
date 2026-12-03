@@ -1,0 +1,456 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: designate-conf
+data:
+  uwsgi.ini: |
+    [uwsgi]
+    http-socket = 0.0.0.0:9001
+    stats = 0.0.0.0:9191
+    virtualenv = /opt/openstack/designate/
+    module = designate.wsgi.api
+    buffer-size = 65535
+    lazy-apps = true
+    processes = 4
+    harakiri = 300
+    harakiri-verbose = true
+    enable-threads = true
+    master = true
+    thunder-lock = true
+    # NOTE(arnaud) see cinder.yaml.in
+    add-header = Connection: close
+    # NOTE(arnaud) do not log the kubelet readiness probe requests
+    route-user-agent = ^kube-probe/ donotlog:
+  designate.conf: |
+    [DEFAULT]
+    # debug = True
+    transport_url = {{ index .transport_url .messaging }}
+    [storage:sqlalchemy]
+    connection = mysql+pymysql://root:{{.password}}@mysql-designate/designate
+    [keystone_authtoken]
+    auth_url = http://keystone.{{.domain}}/v3
+    project_name = service
+    project_domain_name = Default
+    username = designate
+    user_domain_name = Default
+    password = {{.password}}
+    www_authenticate_uri = http://keystone.{{.domain}}
+    region_name = RegionOne
+    auth_type = password
+    [service:api]
+    auth_strategy = keystone
+    api_base_uri = http://designate.{{.domain}}/
+    enable_api_v2 = True
+    enable_api_admin = True
+    enabled_extensions_admin = quotas, reports
+    allow_empty_secrets_for_tsig = False
+    # NOTE(arnaud) the workers default (None) is refused by the threading backend
+    [service:central]
+    workers = 2
+    # NOTE(arnaud) honor the pool_id zone attribute, and refuse unknown pools
+    scheduler_filters = pool_id_attribute, in_doubt_default_pool
+    [service:worker]
+    workers = 2
+    [service:producer]
+    workers = 1
+    [service:mdns]
+    workers = 2
+    listen = 0.0.0.0:5354
+    [coordination]
+    backend_url = redis://:{{.password}}@redis:6379
+    [oslo_concurrency]
+    lock_path = /var/lock/designate
+    [oslo_messaging_rabbit]
+    rabbit_quorum_queue = True
+    rabbit_transient_quorum_queue = True
+    rabbit_qos_prefetch_count = 1
+    use_queue_manager = True
+    rabbit_stream_fanout = True
+  # NOTE(arnaud) pools.yaml needs IPs, hence the fixed ClusterIPs of bind9 and mdns
+  # and the NS hostname fits in the 32 chars of the zone_masters table
+  pools.yaml: |
+    - name: default
+      description: Default BIND9 pool
+      attributes: {}
+      ns_records:
+        - hostname: ns1.designate.internal.
+          priority: 1
+      nameservers:
+        - host: 10.43.0.53
+          port: 53
+      targets:
+        - type: bind9
+          description: BIND9
+          masters:
+            - host: 10.43.0.54
+              port: 5354
+          options:
+            host: 10.43.0.53
+            port: 53
+            rndc_host: 10.43.0.53
+            rndc_port: 953
+            rndc_key_file: /etc/designate/rndc.key
+  rndc.key: |
+    key "rndc-key" {
+        algorithm hmac-sha256;
+        secret "{{.designate_rndc_key}}";
+    };
+  named.conf: |
+    include "/etc/designate/rndc.key";
+    options {
+        directory "/var/cache/bind";
+        allow-new-zones yes;
+        # NOTE(arnaud) NOTIFY comes from the worker pod IP, not from the mdns ClusterIP
+        allow-notify { any; };
+        recursion no;
+        dnssec-validation no;
+        listen-on port 53 { any; };
+        listen-on-v6 { none; };
+        allow-query { any; };
+        minimal-responses yes;
+    };
+    controls {
+        inet * port 953 allow { any; } keys { "rndc-key"; };
+    };
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: designate
+spec:
+  selector:
+    app: designate
+  ports:
+  - port: 9001
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: designate
+  annotations:
+    kubernetes.io/ingress.class: traefik
+spec:
+  rules:
+  - host: designate.{{.domain}}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: designate
+            port:
+              number: 9001
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: designate-bind9
+spec:
+  clusterIP: 10.43.0.53
+  selector:
+    app: designate-bind9
+  ports:
+  - name: dns-udp
+    port: 53
+    protocol: UDP
+  - name: dns-tcp
+    port: 53
+    protocol: TCP
+  - name: rndc
+    port: 953
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: designate-mdns
+spec:
+  clusterIP: 10.43.0.54
+  selector:
+    app: designate-mdns
+  ports:
+  - name: mdns-udp
+    port: 5354
+    protocol: UDP
+  - name: mdns-tcp
+    port: 5354
+    protocol: TCP
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: designate-bind9
+spec:
+  storageClassName: local-path
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: designate-bind9
+  labels:
+    app: designate-bind9
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: designate-bind9
+  template:
+    metadata:
+      labels:
+        app: designate-bind9
+    spec:
+      initContainers:
+      - name: designate-bind9-init
+        image: ghcr.io/arnaudmorin/openstack-designate:{{.openstack_version}}
+        command: [ "chown", "bind:bind", "/var/cache/bind" ]
+        volumeMounts:
+        - name: bind-cache
+          mountPath: /var/cache/bind
+      containers:
+      - name: designate-bind9
+        image: ghcr.io/arnaudmorin/openstack-designate:{{.openstack_version}}
+        command: [ "/usr/sbin/named", "-g", "-u", "bind", "-c", "/etc/designate/named.conf" ]
+        ports:
+        - containerPort: 53
+          protocol: UDP
+        - containerPort: 53
+          protocol: TCP
+        - containerPort: 953
+          protocol: TCP
+        readinessProbe:
+          tcpSocket:
+            port: 53
+          periodSeconds: 5
+        volumeMounts:
+        - name: designate-conf
+          mountPath: /etc/designate/named.conf
+          subPath: named.conf
+        - name: designate-conf
+          mountPath: /etc/designate/rndc.key
+          subPath: rndc.key
+        - name: bind-cache
+          mountPath: /var/cache/bind
+      volumes:
+      - name: designate-conf
+        configMap:
+          name: designate-conf
+      - name: bind-cache
+        persistentVolumeClaim:
+          claimName: designate-bind9
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: designate
+  labels:
+    app: designate
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: designate
+  template:
+    metadata:
+      labels:
+        app: designate
+    spec:
+      initContainers:
+      - name: designate-db-sync
+        image: ghcr.io/arnaudmorin/openstack-designate:{{.openstack_version}}
+        command: ["/opt/openstack/designate/bin/designate-manage", "database", "sync"]
+        volumeMounts:
+        - name: designate-conf
+          mountPath: /etc/designate/designate.conf
+          subPath: designate.conf
+      containers:
+      - name: designate
+        image: ghcr.io/arnaudmorin/openstack-designate:{{.openstack_version}}
+        command: [ "/opt/openstack/designate/bin/uwsgi", "--ini", "/etc/uwsgi/designate.ini" ]
+        ports:
+        - containerPort: 9001
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 9001
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        volumeMounts:
+        - name: designate-conf
+          mountPath: /etc/designate/designate.conf
+          subPath: designate.conf
+        - name: designate-conf
+          mountPath: /etc/uwsgi/designate.ini
+          subPath: uwsgi.ini
+      volumes:
+      - name: designate-conf
+        configMap:
+          name: designate-conf
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: designate-central
+  labels:
+    app: designate-central
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: designate-central
+  template:
+    metadata:
+      labels:
+        app: designate-central
+    spec:
+      containers:
+      - name: designate-central
+        image: ghcr.io/arnaudmorin/openstack-designate:{{.openstack_version}}
+        command: [ "dumb-init", "--single-child", "--" ]
+        args: [ "/opt/openstack/designate/bin/designate-central" ]
+        volumeMounts:
+        - name: designate-conf
+          mountPath: /etc/designate/designate.conf
+          subPath: designate.conf
+      volumes:
+      - name: designate-conf
+        configMap:
+          name: designate-conf
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: designate-worker
+  labels:
+    app: designate-worker
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: designate-worker
+  template:
+    metadata:
+      labels:
+        app: designate-worker
+    spec:
+      initContainers:
+      # NOTE(arnaud) goes through designate-central, so this retries until central is up
+      - name: designate-pool-update
+        image: ghcr.io/arnaudmorin/openstack-designate:{{.openstack_version}}
+        command: ["/opt/openstack/designate/bin/designate-manage", "pool", "update", "--file", "/etc/designate/pools.yaml"]
+        volumeMounts:
+        - name: designate-conf
+          mountPath: /etc/designate/designate.conf
+          subPath: designate.conf
+        - name: designate-conf
+          mountPath: /etc/designate/pools.yaml
+          subPath: pools.yaml
+      containers:
+      - name: designate-worker
+        image: ghcr.io/arnaudmorin/openstack-designate:{{.openstack_version}}
+        command: [ "dumb-init", "--single-child", "--" ]
+        args: [ "/opt/openstack/designate/bin/designate-worker" ]
+        volumeMounts:
+        - name: designate-conf
+          mountPath: /etc/designate/designate.conf
+          subPath: designate.conf
+        - name: designate-conf
+          mountPath: /etc/designate/rndc.key
+          subPath: rndc.key
+      volumes:
+      - name: designate-conf
+        configMap:
+          name: designate-conf
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: designate-producer
+  labels:
+    app: designate-producer
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: designate-producer
+  template:
+    metadata:
+      labels:
+        app: designate-producer
+    spec:
+      containers:
+      - name: designate-producer
+        image: ghcr.io/arnaudmorin/openstack-designate:{{.openstack_version}}
+        command: [ "dumb-init", "--single-child", "--" ]
+        args: [ "/opt/openstack/designate/bin/designate-producer" ]
+        volumeMounts:
+        - name: designate-conf
+          mountPath: /etc/designate/designate.conf
+          subPath: designate.conf
+      volumes:
+      - name: designate-conf
+        configMap:
+          name: designate-conf
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: designate-mdns
+  labels:
+    app: designate-mdns
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: designate-mdns
+  template:
+    metadata:
+      labels:
+        app: designate-mdns
+    spec:
+      containers:
+      - name: designate-mdns
+        image: ghcr.io/arnaudmorin/openstack-designate:{{.openstack_version}}
+        command: [ "dumb-init", "--single-child", "--" ]
+        args: [ "/opt/openstack/designate/bin/designate-mdns" ]
+        volumeMounts:
+        - name: designate-conf
+          mountPath: /etc/designate/designate.conf
+          subPath: designate.conf
+      volumes:
+      - name: designate-conf
+        configMap:
+          name: designate-conf

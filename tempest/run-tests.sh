@@ -51,7 +51,7 @@ if [ ! -x "$VENV/bin/tempest" ]; then
     title.print "Creating venv (${VENV})"
     python3 -m venv "$VENV"
     "$VENV/bin/pip" install --upgrade pip
-    "$VENV/bin/pip" install tempest os-testr python-tempestconf neutron-tempest-plugin mistral-tempest-tests manila-tempest-plugin
+    "$VENV/bin/pip" install tempest os-testr python-tempestconf neutron-tempest-plugin mistral-tempest-tests manila-tempest-plugin designate-tempest-plugin
     ln -sf "$VENV/bin/tempest" /usr/local/bin/tempest
 fi
 
@@ -75,6 +75,13 @@ if [ "$RECREATE" = "1" ] || [ ! -f "$WS/etc/tempest.conf" ]; then
                 share.capability_revert_to_snapshot_support true
                 share.run_mount_snapshot_tests true
                 share.capability_mount_snapshot_support true)
+    # NOTE(arnaud) tempest_roles is given to every test user, so a "reader"
+    # would also be a member and the RBAC tests (e.g. designate) would fail
+    OVERRIDES+=(auth.tempest_roles "")
+    OVERRIDES+=(dns.nameservers 10.43.0.53:53
+                dns_feature_enabled.api_admin true
+                dns_feature_enabled.api_v2_quotas true
+                dns_feature_enabled.enforce_new_defaults true)
     if [ "$NO_EXTERNAL_NET" = "1" ]; then
         echo "No external network, disabling validation (no ssh into servers)"
         OVERRIDES+=(validation.run_validation false)
