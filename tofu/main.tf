@@ -51,8 +51,9 @@ variable "network_count" {
 }
 
 variable "admin_cidrs" {
-  description = "CIDRs allowed to reach the nodes with ssh and mosh"
+  description = "CIDRs allowed to reach the nodes with ssh and mosh (default: the public IP running tofu)"
   type        = list(string)
+  default     = []
 }
 
 variable "user_cidrs" {
@@ -180,10 +181,16 @@ resource "openstack_networking_port_v2" "tunnel_port" {
 # NOTE(arnaud) the nodes trust each other (NodePorts, metadata, vxlan, live
 # migration...), only ssh/mosh and the APIs/consoles on k8s-0 are public
 
+data "http" "my_ip" {
+  count = length(var.admin_cidrs) == 0 ? 1 : 0
+  url   = "https://ip.arnaudmorin.fr"
+}
+
 locals {
+  admin_cidrs = length(var.admin_cidrs) > 0 ? var.admin_cidrs : ["${chomp(data.http.my_ip[0].response_body)}/32"]
   admin_rules = concat(
-    [for cidr in var.admin_cidrs : { cidr = cidr, protocol = "tcp", min = 22, max = 22 }],
-    [for cidr in var.admin_cidrs : { cidr = cidr, protocol = "udp", min = 60000, max = 61000 }],
+    [for cidr in local.admin_cidrs : { cidr = cidr, protocol = "tcp", min = 22, max = 22 }],
+    [for cidr in local.admin_cidrs : { cidr = cidr, protocol = "udp", min = 60000, max = 61000 }],
   )
   public_rules = [
     for pair in setproduct(var.user_cidrs, [80, 443, 6080, 6082, 6083]) :

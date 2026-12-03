@@ -163,10 +163,12 @@ Open the tofu folder and apply the config
 ```bash
 cd tofu/
 tofu init
-tofu apply -var 'admin_cidrs=["203.0.113.4/32"]'
+tofu apply
 ```
 
-`admin_cidrs` is mandatory: only these CIDRs can reach the nodes with ssh and mosh.
+Only `admin_cidrs` can reach the nodes with ssh and mosh. By default, it is the public IP of the machine
+running tofu (from https://ip.arnaudmorin.fr); set it if you connect from elsewhere:
+`tofu apply -var 'admin_cidrs=["203.0.113.4/32"]'`.
 The nodes trust each other, and only the APIs (80/443) and consoles (6080/6082/6083) on k8s-0 are public
 (restrict them with `user_cidrs`).
 
