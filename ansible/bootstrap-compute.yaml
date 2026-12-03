@@ -238,6 +238,22 @@
           UserKnownHostsFile /dev/null
           StrictHostKeyChecking no
 
+  # NOTE(arnaud) the qemu+ssh live migration is opened by libvirtd, as root
+  - name: install root ssh key for live migration between computes
+    copy:
+      src: files/zob
+      dest: /root/.ssh/id_rsa
+      mode: 0600
+
+  - name: install root ssh config for live migration between computes
+    copy:
+      dest: /root/.ssh/config
+      mode: 0600
+      content: |
+        Host *
+          UserKnownHostsFile /dev/null
+          StrictHostKeyChecking no
+
   - name: add nova to libvirt groups
     user:
       name: nova
