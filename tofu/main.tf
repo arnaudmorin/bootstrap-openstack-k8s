@@ -50,6 +50,17 @@ variable "network_count" {
   default     = 2
 }
 
+variable "admin_cidrs" {
+  description = "CIDRs allowed to reach the nodes with ssh and mosh"
+  type        = list(string)
+}
+
+variable "user_cidrs" {
+  description = "CIDRs allowed to reach the OpenStack APIs and consoles on k8s-0"
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
+
 resource "random_password" "password" {
   length  = 16
   special = false
@@ -143,6 +154,71 @@ resource "openstack_networking_port_v2" "storage_port" {
 
 
 #
+# Security groups
+#
+# NOTE(arnaud) the nodes trust each other (NodePorts, metadata, vxlan, live
+# migration...), only ssh/mosh and the APIs/consoles on k8s-0 are public
+
+locals {
+  admin_rules = concat(
+    [for cidr in var.admin_cidrs : { cidr = cidr, protocol = "tcp", min = 22, max = 22 }],
+    [for cidr in var.admin_cidrs : { cidr = cidr, protocol = "udp", min = 60000, max = 61000 }],
+  )
+  public_rules = [
+    for pair in setproduct(var.user_cidrs, [80, 443, 6080, 6082, 6083]) :
+    { cidr = pair[0], protocol = "tcp", min = pair[1], max = pair[1] }
+  ]
+}
+
+resource "openstack_networking_secgroup_v2" "cluster" {
+  name        = "${terraform.workspace}-cluster"
+  description = "Nodes of the ${terraform.workspace} cluster"
+}
+
+resource "openstack_networking_secgroup_rule_v2" "cluster_self" {
+  for_each          = toset(["IPv4", "IPv6"])
+  direction         = "ingress"
+  ethertype         = each.key
+  remote_group_id   = openstack_networking_secgroup_v2.cluster.id
+  security_group_id = openstack_networking_secgroup_v2.cluster.id
+}
+
+resource "openstack_networking_secgroup_rule_v2" "cluster_icmp" {
+  direction         = "ingress"
+  ethertype         = "IPv4"
+  protocol          = "icmp"
+  remote_ip_prefix  = "0.0.0.0/0"
+  security_group_id = openstack_networking_secgroup_v2.cluster.id
+}
+
+resource "openstack_networking_secgroup_rule_v2" "cluster_admin" {
+  for_each          = { for r in local.admin_rules : "${r.cidr}-${r.protocol}-${r.min}" => r }
+  direction         = "ingress"
+  ethertype         = strcontains(each.value.cidr, ":") ? "IPv6" : "IPv4"
+  protocol          = each.value.protocol
+  port_range_min    = each.value.min
+  port_range_max    = each.value.max
+  remote_ip_prefix  = each.value.cidr
+  security_group_id = openstack_networking_secgroup_v2.cluster.id
+}
+
+resource "openstack_networking_secgroup_v2" "k8s_public" {
+  name        = "${terraform.workspace}-k8s-public"
+  description = "OpenStack APIs and consoles of the ${terraform.workspace} cluster"
+}
+
+resource "openstack_networking_secgroup_rule_v2" "k8s_public" {
+  for_each          = { for r in local.public_rules : "${r.cidr}-${r.min}" => r }
+  direction         = "ingress"
+  ethertype         = strcontains(each.value.cidr, ":") ? "IPv6" : "IPv4"
+  protocol          = each.value.protocol
+  port_range_min    = each.value.min
+  port_range_max    = each.value.max
+  remote_ip_prefix  = each.value.cidr
+  security_group_id = openstack_networking_secgroup_v2.k8s_public.id
+}
+
+#
 # Server group
 #
 resource "openstack_compute_servergroup_v2" "compute-server-group" {
@@ -180,6 +256,10 @@ resource "openstack_compute_instance_v2" "k8s" {
     }
   )
   key_pair = openstack_compute_keypair_v2.zob.name
+  security_groups = [
+    openstack_networking_secgroup_v2.cluster.name,
+    openstack_networking_secgroup_v2.k8s_public.name,
+  ]
   network {
     name = "Ext-Net"
   }
@@ -221,7 +301,8 @@ resource "openstack_compute_instance_v2" "computes" {
       ip_storage  = "172.22.0.${count.index + 10}"
     }
   )
-  key_pair = openstack_compute_keypair_v2.zob.name
+  key_pair        = openstack_compute_keypair_v2.zob.name
+  security_groups = [openstack_networking_secgroup_v2.cluster.name]
   scheduler_hints {
     group = openstack_compute_servergroup_v2.compute-server-group.id
   }
@@ -268,7 +349,8 @@ resource "openstack_compute_instance_v2" "networks" {
       mac_octavia = openstack_networking_port_v2.octavia_port[count.index + var.compute_count + 1].mac_address
     }
   )
-  key_pair = openstack_compute_keypair_v2.zob.name
+  key_pair        = openstack_compute_keypair_v2.zob.name
+  security_groups = [openstack_networking_secgroup_v2.cluster.name]
   network {
     name = "Ext-Net"
   }
