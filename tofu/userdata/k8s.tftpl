@@ -460,9 +460,9 @@ octavia_flavor=$(openstack flavor show medium -f json | jq -r ".id")
 octavia_net=$(openstack network show lb-mgmt-net -f json | jq -r ".id")
 octavia_secgroup=$(openstack security group show octavia-amphora -f json | jq -r ".id")
 
-sed -ir "s/amp_flavor_id/$${octavia_flavor}/" config/config.yaml
-sed -ir "s/amp_boot_network_list/$${octavia_net}/" config/config.yaml
-sed -ir "s/amp_secgroup_list/$${octavia_secgroup}/" config/config.yaml
+sed -i "s/amp_flavor_id/$${octavia_flavor}/" config/config.yaml
+sed -i "s/amp_boot_network_list/$${octavia_net}/" config/config.yaml
+sed -i "s/amp_secgroup_list/$${octavia_secgroup}/" config/config.yaml
 
 frep k8s/octavia.yaml.in:- --load config/config.yaml | kubectl apply -f -
 kubectl wait --for=condition=available --timeout=60s deployment/octavia-api
