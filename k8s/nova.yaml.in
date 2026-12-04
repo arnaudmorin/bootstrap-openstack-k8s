@@ -579,3 +579,91 @@ spec:
       - name: nova-conf
         configMap:
           name: nova-conf
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nova-ironic-conf
+data:
+  nova-ironic.conf: |
+    [DEFAULT]
+    host = ironic
+    compute_driver = ironic.IronicDriver
+    reserved_host_memory_mb = 0
+    # NOTE(aruan) the nodes have no route to the metadata service from the provisioning network
+    force_config_drive = true
+    [compute]
+    # NOTE(aruan) a failed bare metal build rarely means this service is broken: never disable it
+    consecutive_build_service_disable_threshold = 0
+    [ironic]
+    auth_type = password
+    auth_url = http://keystone.{{.domain}}/v3
+    project_name = service
+    project_domain_name = Default
+    username = ironic
+    user_domain_name = Default
+    password = {{.password}}
+    region_name = RegionOne
+    # NOTE(aruan) neutron lets a member delete the port of an instance only with a service token
+    [service_user]
+    send_service_user_token = true
+    auth_type = password
+    auth_url = http://keystone.{{.domain}}/v3
+    project_name = service
+    project_domain_name = Default
+    username = nova
+    user_domain_name = Default
+    password = {{.password}}
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nova-compute-ironic
+  labels:
+    app: nova-compute-ironic
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: nova-compute-ironic
+  template:
+    metadata:
+      labels:
+        app: nova-compute-ironic
+    spec:
+      initContainers:
+      - name: wait-for-nova-api
+        image: ghcr.io/arnaudmorin/openstack-nova:{{.openstack_version}}
+        command: ["bash", "-c", "until curl -s --max-time 5 -o /dev/null http://nova-api:8774/; do echo 'waiting for nova-api db/cell init...'; sleep 3; done"]
+      - name: wait-for-ironic
+        image: ghcr.io/arnaudmorin/openstack-nova:{{.openstack_version}}
+        command: ["bash", "-c", "until curl -s --max-time 5 -o /dev/null http://ironic:6385/; do echo 'waiting for ironic-api...'; sleep 3; done"]
+      containers:
+      - name: nova-compute
+        image: ghcr.io/arnaudmorin/openstack-nova:{{.openstack_version}}
+        command: [ "dumb-init", "--single-child", "--" ]
+        args: [ "/opt/openstack/nova/bin/nova-compute", "--config-file", "/etc/nova/nova.conf", "--config-file", "/etc/nova/nova-ironic.conf" ]
+        volumeMounts:
+        - name: nova-conf
+          mountPath: /etc/nova/nova.conf
+          subPath: nova.conf
+        - name: nova-ironic-conf
+          mountPath: /etc/nova/nova-ironic.conf
+          subPath: nova-ironic.conf
+        - name: nova-state
+          mountPath: /var/lib/nova
+      volumes:
+      - name: nova-conf
+        configMap:
+          name: nova-conf
+      - name: nova-ironic-conf
+        configMap:
+          name: nova-ironic-conf
+      - name: nova-state
+        emptyDir: {}
