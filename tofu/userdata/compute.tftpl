@@ -1,12 +1,23 @@
 ${file("${path_module}/userdata/generic")}
 echo "starting compute postinstall"
 
-# Note: this is not very secure to use this key because:
-# - it is on github without any protection
-# - it does not have any password
+# Deploy SSH keys
+install -d -m 0700 /root/.ssh
 cat <<EOF >/root/.ssh/authorized_keys
-${file("${path_module}/../ansible/files/zob.pub")}
+${user_public_keys}
+${inter_node_key_pub}
 EOF
+
+cat <<EOF > /root/.ssh/id_ed25519
+${inter_node_key_priv}
+EOF
+
+cat <<EOF > /root/.ssh/id_ed25519.pub
+${inter_node_key_pub}
+EOF
+
+chown root:root /root/.ssh/id_ed25519
+chmod 0600 /root/.ssh/id_ed25519
 
 # Configure the network interfaces
 cat <<'EOF' >/etc/systemd/network/10-public.link
@@ -70,20 +81,10 @@ mkdir -p /etc/blazingmq
 cat <<EOF >/etc/blazingmq/ca.pem
 ${bmq_ca_cert}EOF
 
-# Overwrite the zob key if this was changed locally
-cat <<EOF >ansible/files/zob.pub
-${file("${path_module}/../ansible/files/zob.pub")}
-EOF
-
-cat <<EOF >ansible/files/zob
-${file("${path_module}/../ansible/files/zob")}
-EOF
-
 ansible-playbook ansible/bootstrap-compute.yaml -e tunnel_ip=${ip_tunnel}
 
 echo "${k8s_ip} k8s" >> /etc/hosts
 
-chmod 600 ansible/files/zob
-echo "$(hostname -I | awk '{print $1}') ${hostname}" | ssh -o "StrictHostKeyChecking no" -i ansible/files/zob root@k8s tee -a /etc/hosts
+echo "$(hostname -I | awk '{print $1}') ${hostname}" | ssh -o "StrictHostKeyChecking no" root@k8s tee -a /etc/hosts
 
 echo "done"

@@ -52,7 +52,7 @@ function create_share_type(){(
 
 function create_key(){(
     set -xv
-    openstack keypair create --public-key ~/.ssh/authorized_keys zob
+    openstack keypair create --public-key ~/.ssh/id_ed25519.pub zob
 )}
 
 function create_rules(){(
