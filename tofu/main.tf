@@ -346,14 +346,15 @@ resource "openstack_compute_servergroup_v2" "compute-server-group" {
 }
 
 #
-# Instances
+# SSH keys
 #
-
-resource "openstack_compute_keypair_v2" "zob" {
-  name       = "${terraform.workspace}-zob"
-  public_key = file("${path.module}/../ansible/files/zob.pub")
+resource "tls_private_key" "inter_node_key" {
+  algorithm = "ED25519"
 }
 
+#
+# Instances
+#
 resource "openstack_compute_instance_v2" "k8s" {
   count = 1
 
@@ -362,24 +363,26 @@ resource "openstack_compute_instance_v2" "k8s" {
   flavor_name = var.k8s_flavor
   user_data = templatefile("${path.module}/userdata/k8s.tftpl",
     {
-      path_module        = path.module,
-      password           = random_password.password.result
-      os_version         = var.openstack_version
-      branch             = coalesce(var.bootstrap_branch, var.openstack_version)
-      messaging          = var.messaging
-      bmq_ca_cert        = tls_self_signed_cert.bmq_ca.cert_pem
-      bmq_cert           = tls_locally_signed_cert.bmq.cert_pem
-      bmq_key            = tls_private_key.bmq.private_key_pem_pkcs8
-      mac_octavia        = openstack_networking_port_v2.octavia_port[count.index].mac_address
-      mac_storage        = openstack_networking_port_v2.storage_port[count.index].mac_address
-      fernet_keys        = [for k in random_bytes.fernet : replace(replace(k.base64, "+", "-"), "/", "_")]
-      mac_baremetal      = openstack_networking_port_v2.baremetal_port[0].mac_address
-      sushy_cloud        = local.sushy_cloud
-      baremetal_prefix   = terraform.workspace
-      baremetal_firmware = var.baremetal_firmware
+      path_module         = path.module,
+      password            = random_password.password.result
+      os_version          = var.openstack_version
+      branch              = coalesce(var.bootstrap_branch, var.openstack_version)
+      messaging           = var.messaging
+      bmq_ca_cert         = tls_self_signed_cert.bmq_ca.cert_pem
+      bmq_cert            = tls_locally_signed_cert.bmq.cert_pem
+      bmq_key             = tls_private_key.bmq.private_key_pem_pkcs8
+      mac_octavia         = openstack_networking_port_v2.octavia_port[count.index].mac_address
+      mac_storage         = openstack_networking_port_v2.storage_port[count.index].mac_address
+      fernet_keys         = [for k in random_bytes.fernet : replace(replace(k.base64, "+", "-"), "/", "_")]
+      mac_baremetal       = openstack_networking_port_v2.baremetal_port[0].mac_address
+      sushy_cloud         = local.sushy_cloud
+      baremetal_prefix    = terraform.workspace
+      baremetal_firmware  = var.baremetal_firmware
+      user_public_keys    = join("\n", [for k in var.public_keys : trimspace(k)])
+      inter_node_key_pub  = tls_private_key.inter_node_key.public_key_openssh
+      inter_node_key_priv = tls_private_key.inter_node_key.private_key_openssh
     }
   )
-  key_pair = openstack_compute_keypair_v2.zob.name
   security_groups = [
     openstack_networking_secgroup_v2.cluster.name,
     openstack_networking_secgroup_v2.k8s_public.name,
@@ -417,23 +420,25 @@ resource "openstack_compute_instance_v2" "computes" {
   flavor_name = var.compute_flavor
   user_data = templatefile("${path.module}/userdata/compute.tftpl",
     {
-      path_module = path.module,
-      password    = random_password.password.result
-      k8s_ip      = openstack_compute_instance_v2.k8s[0].access_ip_v4
-      os_version  = var.openstack_version
-      branch      = coalesce(var.bootstrap_branch, var.openstack_version)
-      messaging   = var.messaging
-      bmq_ca_cert = tls_self_signed_cert.bmq_ca.cert_pem
-      hostname    = "compute-${count.index}"
-      mac_public  = openstack_networking_port_v2.public_port[count.index].mac_address
-      mac_octavia = openstack_networking_port_v2.octavia_port[count.index + 1].mac_address
-      mac_storage = openstack_networking_port_v2.storage_port[count.index + 1].mac_address
-      ip_storage  = "172.22.0.${count.index + 10}"
-      mac_tunnel  = openstack_networking_port_v2.tunnel_port[count.index].mac_address
-      ip_tunnel   = "172.23.0.${count.index + 10}"
+      path_module         = path.module,
+      password            = random_password.password.result
+      k8s_ip              = openstack_compute_instance_v2.k8s[0].access_ip_v4
+      os_version          = var.openstack_version
+      branch              = coalesce(var.bootstrap_branch, var.openstack_version)
+      messaging           = var.messaging
+      bmq_ca_cert         = tls_self_signed_cert.bmq_ca.cert_pem
+      hostname            = "compute-${count.index}"
+      mac_public          = openstack_networking_port_v2.public_port[count.index].mac_address
+      mac_octavia         = openstack_networking_port_v2.octavia_port[count.index + 1].mac_address
+      mac_storage         = openstack_networking_port_v2.storage_port[count.index + 1].mac_address
+      ip_storage          = "172.22.0.${count.index + 10}"
+      mac_tunnel          = openstack_networking_port_v2.tunnel_port[count.index].mac_address
+      ip_tunnel           = "172.23.0.${count.index + 10}"
+      user_public_keys    = join("\n", [for k in var.public_keys : trimspace(k)])
+      inter_node_key_pub  = tls_private_key.inter_node_key.public_key_openssh
+      inter_node_key_priv = tls_private_key.inter_node_key.private_key_openssh
     }
   )
-  key_pair        = openstack_compute_keypair_v2.zob.name
   security_groups = [openstack_networking_secgroup_v2.cluster.name]
   scheduler_hints {
     group = openstack_compute_servergroup_v2.compute-server-group.id
@@ -475,22 +480,24 @@ resource "openstack_compute_instance_v2" "networks" {
   flavor_name = var.network_flavor
   user_data = templatefile("${path.module}/userdata/network.tftpl",
     {
-      path_module   = path.module,
-      password      = random_password.password.result
-      k8s_ip        = openstack_compute_instance_v2.k8s[0].access_ip_v4
-      os_version    = var.openstack_version
-      branch        = coalesce(var.bootstrap_branch, var.openstack_version)
-      messaging     = var.messaging
-      bmq_ca_cert   = tls_self_signed_cert.bmq_ca.cert_pem
-      hostname      = "network-${count.index}"
-      mac_public    = openstack_networking_port_v2.public_port[count.index + var.compute_count].mac_address
-      mac_octavia   = openstack_networking_port_v2.octavia_port[count.index + var.compute_count + 1].mac_address
-      mac_tunnel    = openstack_networking_port_v2.tunnel_port[count.index + var.compute_count].mac_address
-      ip_tunnel     = "172.23.1.${count.index + 10}"
-      mac_baremetal = openstack_networking_port_v2.baremetal_port[count.index + 1].mac_address
+      path_module         = path.module,
+      password            = random_password.password.result
+      k8s_ip              = openstack_compute_instance_v2.k8s[0].access_ip_v4
+      os_version          = var.openstack_version
+      branch              = coalesce(var.bootstrap_branch, var.openstack_version)
+      messaging           = var.messaging
+      bmq_ca_cert         = tls_self_signed_cert.bmq_ca.cert_pem
+      hostname            = "network-${count.index}"
+      mac_public          = openstack_networking_port_v2.public_port[count.index + var.compute_count].mac_address
+      mac_octavia         = openstack_networking_port_v2.octavia_port[count.index + var.compute_count + 1].mac_address
+      mac_tunnel          = openstack_networking_port_v2.tunnel_port[count.index + var.compute_count].mac_address
+      ip_tunnel           = "172.23.1.${count.index + 10}"
+      mac_baremetal       = openstack_networking_port_v2.baremetal_port[count.index + 1].mac_address
+      user_public_keys    = join("\n", [for k in var.public_keys : trimspace(k)])
+      inter_node_key_pub  = tls_private_key.inter_node_key.public_key_openssh
+      inter_node_key_priv = tls_private_key.inter_node_key.private_key_openssh
     }
   )
-  key_pair        = openstack_compute_keypair_v2.zob.name
   security_groups = [openstack_networking_secgroup_v2.cluster.name]
   network {
     name = "Ext-Net"
@@ -547,5 +554,5 @@ output "ssh_commands" {
     { for idx, instance in openstack_compute_instance_v2.computes : instance.name => "ssh root@${instance.access_ip_v4}" },
     { for idx, instance in openstack_compute_instance_v2.networks : instance.name => "ssh root@${instance.access_ip_v4}" }
   )
-  description = "SSH commands (make sure you loaded the 'zob' key in your ssh-agent)"
+  description = "SSH commands (log in with one of the keys in var.public_keys)"
 }

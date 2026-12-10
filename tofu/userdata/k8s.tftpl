@@ -1,12 +1,23 @@
 ${file("${path_module}/userdata/generic")}
 echo "starting k8s postinstall"
 
-# Note: this is not very secure to use this key because:
-# - it is on github without any protection
-# - it does not have any password
+# Deploy SSH keys
+install -d -m 0700 /root/.ssh
 cat <<EOF >/root/.ssh/authorized_keys
-${file("${path_module}/../ansible/files/zob.pub")}
+${user_public_keys}
+${inter_node_key_pub}
 EOF
+
+cat <<EOF > /root/.ssh/id_ed25519
+${inter_node_key_priv}
+EOF
+
+cat <<EOF > /root/.ssh/id_ed25519.pub
+${inter_node_key_pub}
+EOF
+
+chown root:root /root/.ssh/id_ed25519
+chmod 0600 /root/.ssh/id_ed25519
 
 # Configure the network interfaces
 cat <<'EOF' >/etc/systemd/network/10-octavia.link
@@ -116,18 +127,6 @@ apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin do
 git clone https://github.com/arnaudmorin/bootstrap-openstack-k8s.git /root/bootstrap-openstack-k8s -b ${branch}
 git clone https://github.com/arnaudmorin/openstack-docker.git /root/openstack-docker -b ${os_version}
 
-# Overwrite the zob key if this was changed locally
-cat <<EOF >/root/bootstrap-openstack-k8s/ansible/files/zob.pub
-${file("${path_module}/../ansible/files/zob.pub")}
-EOF
-
-cat <<EOF >/root/bootstrap-openstack-k8s/ansible/files/zob
-${file("${path_module}/../ansible/files/zob")}
-EOF
-
-# Setup SSH config for easy access to computes and networks node
-chmod 600 /root/bootstrap-openstack-k8s/ansible/files/zob
-
 mkdir -p /root/.ssh/config.d/
 echo "Include config.d/*" > /root/.ssh/config
 tee /root/.ssh/config.d/os.conf << EOF
@@ -135,7 +134,6 @@ Match host="compute-*,network-*"
       User root
       StrictHostKeyChecking no
       UserKnownHostsFile /dev/null
-      IdentityFile /root/bootstrap-openstack-k8s/ansible/files/zob
 EOF
 
 # NOTE(arnaud) traefik v3 cuts request bodies after 60s by default, which
