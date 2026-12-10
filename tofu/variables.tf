@@ -37,3 +37,13 @@ variable "baremetal_firmware" {
     error_message = "baremetal_firmware must be bios or uefi."
   }
 }
+
+variable "public_keys" {
+  description = "SSH public keys allowed to log in as root on every node"
+  type        = list(string)
+
+  validation {
+    condition     = length(var.public_keys) > 0
+    error_message = "public_keys needs at least one key."
+  }
+}

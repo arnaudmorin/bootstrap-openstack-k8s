@@ -214,15 +214,17 @@
 
   - name: install ssh key for migration between computes
     copy:
-      src: files/zob
-      dest: /var/lib/nova/.ssh/id_rsa
+      remote_src: true
+      src: /root/.ssh/id_ed25519
+      dest: /var/lib/nova/.ssh/id_ed25519
       mode: 0600
       owner: nova
       group: nova
 
   - name: install ssh public key for migration between computes
     copy:
-      src: files/zob.pub
+      remote_src: true
+      src: /root/.ssh/id_ed25519.pub
       dest: /var/lib/nova/.ssh/authorized_keys
       owner: nova
       group: nova
@@ -237,13 +239,6 @@
         Host *
           UserKnownHostsFile /dev/null
           StrictHostKeyChecking no
-
-  # NOTE(arnaud) the qemu+ssh live migration is opened by libvirtd, as root
-  - name: install root ssh key for live migration between computes
-    copy:
-      src: files/zob
-      dest: /root/.ssh/id_rsa
-      mode: 0600
 
   - name: install root ssh config for live migration between computes
     copy:
