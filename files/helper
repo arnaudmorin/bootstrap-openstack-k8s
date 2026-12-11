@@ -175,7 +175,6 @@ function osconsole_search() {
 function create_network_provisioning(){(
     set -xv
     openstack network create \
-     --share \
      --provider-physical-network flat \
      --provider-network-type flat \
      provisioning
